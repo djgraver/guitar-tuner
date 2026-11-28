@@ -10,8 +10,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tuner">
-<link rel="icon" id="icon" href="data:,">
-<link rel="apple-touch-icon" id="touchicon" href="data:,">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   :root {
     --bg: #000;
@@ -880,35 +882,6 @@ refSwitch.addEventListener('click', () => setReference(A4 === 440 ? 432 : 440, t
 try { if (localStorage.getItem('tuner.ref') === '432') setReference(432, false); } catch (e) {}
 
 /* ================================================================
-   Home-screen icon + manifest (generated, so the file stays single)
-   ================================================================ */
-function drawIcon(size) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  g.fillStyle = '#3b281c'; g.fillRect(0, 0, size, size);
-
-  const px = (v) => v * size;
-  const rr = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
-  // bezel + lcd
-  g.fillStyle = '#1b1d21'; rr(px(.13), px(.13), px(.74), px(.44), px(.06)); g.fill();
-  const lg = g.createLinearGradient(0, px(.17), 0, px(.53)); lg.addColorStop(0, '#9fb083'); lg.addColorStop(1, '#8a9c6f');
-  g.fillStyle = lg; rr(px(.16), px(.16), px(.68), px(.38), px(.03)); g.fill();
-  g.fillStyle = '#1b2312'; g.font = `700 ${px(.3)}px "Courier New", monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('E', px(.5), px(.37));
-  // led arc
-  const n = 5, R = px(.37), cx = px(.5), cy = px(.98);
-  for (let i = -n; i <= n; i++) {
-    const a = (i / n) * 64 * Math.PI / 180;
-    const x = cx + R * Math.sin(a), y = cy - R * Math.cos(a);
-    const k = Math.abs(i) <= 1 ? '#38ff6a' : Math.abs(i) <= 3 ? '#ffd21f' : '#ff3b30';
-    g.globalAlpha = Math.abs(i) <= 1 ? 1 : 0.4;
-    g.fillStyle = k; g.beginPath(); g.arc(x, y, px(i === 0 ? .036 : .03), 0, Math.PI * 2); g.fill();
-  }
-  g.globalAlpha = 1;
-  return c;
-}
-/* ================================================================
    Pedal finish: procedural tolex grain + scratches and edge wear
    ================================================================ */
 function rng(seed) {
@@ -1040,26 +1013,12 @@ let wearTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(wearTimer); wearTimer = setTimeout(drawWear, 150); });
 drawWear();
 
-(function setupInstallBits() {
-  try {
-    $('touchicon').href = drawIcon(180).toDataURL('image/png');
-    $('icon').href = drawIcon(64).toDataURL('image/png');
-    const manifest = {
-      name: 'Guitar Tuner', short_name: 'Tuner',
-      start_url: location.href.split('#')[0], scope: location.href.split('#')[0].replace(/[^/]*$/, ''),
-      display: 'standalone', orientation: 'portrait',
-      background_color: '#000000', theme_color: '#000000',
-      icons: [
-        { src: drawIcon(192).toDataURL('image/png'), sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-        { src: drawIcon(512).toDataURL('image/png'), sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
-      ],
-    };
-    const link = document.createElement('link');
-    link.rel = 'manifest';
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
-    document.head.appendChild(link);
-  } catch (e) { /* purely cosmetic */ }
-})();
+/* ================================================================
+   Progressive web app: offline support (manifest + icons are files)
+   ================================================================ */
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
 
 /* ================================================================ */
 renderLCD(null);
