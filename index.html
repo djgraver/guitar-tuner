@@ -197,6 +197,10 @@
 
   /* ---- message strip (5x7 dot matrix) ---- */
   #msg { display: block; width: 100%; height: auto; }
+  #msgWin.update { cursor: pointer; }
+  #msgWin.update:active { filter: brightness(.94); }
+  #msgWin.update:focus-visible { outline: 2px solid rgba(215,200,166,.85); outline-offset: 3px; }
+  .sr-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   #msg .dot { fill: rgba(27, 35, 18, .085); }
   #msg .dot.on { fill: var(--ink); }
   #msg .ink { filter: drop-shadow(.22px .3px 0 rgba(30, 40, 15, .25)); }
@@ -313,7 +317,8 @@
   <section class="bezel" aria-label="Tuner display">
     <i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>
     <div class="win"><div class="lcd"><svg id="lcd" viewBox="0 0 360 300" role="img" aria-label="No note detected"></svg></div></div>
-    <div class="win"><div class="lcd"><svg id="msg" viewBox="0 0 99 11" aria-hidden="true"></svg></div></div>
+    <div class="win" id="msgWin"><div class="lcd"><svg id="msg" viewBox="0 0 99 11" aria-hidden="true"></svg></div></div>
+    <div id="updateNote" class="sr-note" aria-live="polite"></div>
   </section>
 
   <section class="meter" aria-hidden="true">
@@ -852,8 +857,10 @@ function shortStatus(t) {
   return s.toUpperCase().replace(/[^A-Z0-9 .:!-]/g, ' ').trim().slice(0, STRIP_CHARS);
 }
 let stripKey = null;
+let updateWorker = null;          // a new version waiting to take over (set by the service worker code)
 function renderStrip() {
-  const text = statusEl.classList.contains('hide') ? '' : shortStatus(statusEl.textContent);
+  const text = updateWorker ? 'TAP TO UPDATE'
+    : statusEl.classList.contains('hide') ? '' : shortStatus(statusEl.textContent);
   if (text === stripKey) return;
   stripKey = text;
   const padL = Math.floor((STRIP_CHARS - text.length) / 2);
@@ -1014,11 +1021,48 @@ window.addEventListener('resize', () => { clearTimeout(wearTimer); wearTimer = s
 drawWear();
 
 /* ================================================================
-   Progressive web app: offline support (manifest + icons are files)
+   Progressive web app: offline-first, with "tap to update"
    ================================================================ */
-if ('serviceWorker' in navigator && window.isSecureContext) {
-  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
-}
+(function setupServiceWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  const msgWin = $('msgWin');
+  let accepted = false;
+
+  function offerUpdate(worker) {
+    updateWorker = worker;
+    msgWin.classList.add('update');
+    msgWin.setAttribute('role', 'button');
+    msgWin.setAttribute('tabindex', '0');
+    msgWin.setAttribute('aria-label', 'A new version is ready. Tap to update.');
+    $('updateNote').textContent = 'A new version is ready. Tap the message display to update.';
+  }
+  function applyUpdate() {
+    if (!updateWorker || accepted) return;
+    accepted = true;
+    updateWorker.postMessage('SKIP_WAITING');
+  }
+  msgWin.addEventListener('click', applyUpdate);
+  msgWin.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyUpdate(); } });
+
+  // Reload once the new version has taken over, but only when the person asked for it.
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (accepted) location.reload(); });
+
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const watch = (w) => {
+      if (!w) return;
+      w.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(w);
+      });
+    };
+    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+    watch(reg.installing);
+    reg.addEventListener('updatefound', () => watch(reg.installing));
+    // look for a new version whenever the app comes back to the front, and hourly
+    const check = () => { if (navigator.onLine !== false) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 60 * 60 * 1000);
+  }).catch(() => {});
+})();
 
 /* ================================================================ */
 renderLCD(null);

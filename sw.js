@@ -1,7 +1,12 @@
-// Offline support for the tuner. Bump VERSION when the app files change.
-const VERSION = 'tuner-v1';
-const FILES = [
-  './',
+// Guitar Tuner service worker: offline-first.
+// RELEASE RULE: bump VERSION whenever any file below changes. The page is served
+// from this cache, so a new version only reaches people through a new VERSION.
+const VERSION = 'app-v3';
+
+// The whole app shell. Every path here must exist, or install fails.
+// (CSS, JS and images are inline in index.html; fonts are system fonts.)
+const SHELL = [
+  './',                          // = manifest start_url
   './index.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
@@ -12,32 +17,63 @@ const FILES = [
   './icons/favicon-32.png',
 ];
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
-});
+const NET_TIMEOUT_MS = 3000;
 
-self.addEventListener('activate', (e) => {
-  e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+self.addEventListener('install', (event) => {
+  // cache: 'reload' skips the browser's HTTP cache so the shell matches this VERSION.
+  // No skipWaiting here: an update waits until the person taps "update".
+  event.waitUntil(
+    caches.open(VERSION).then((cache) => cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
   );
 });
 
-self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())         // first load is controlled straight away
+  );
+});
 
-  // The page itself: try the network first so updates show up, fall back to the cached copy offline.
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting();
+});
+
+function fetchWithTimeout(request, ms) {
+  return new Promise((resolve, reject) => {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); reject(new Error('timeout')); }, ms);
+    fetch(request, ctrl ? { signal: ctrl.signal } : undefined)
+      .then((res) => { clearTimeout(timer); resolve(res); }, (err) => { clearTimeout(timer); reject(err); });
+  });
+}
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;   // the app makes no cross-origin requests
+
+  // Any navigation inside the app (any hash, any query): the cached page, immediately.
   if (req.mode === 'navigate') {
-    e.respondWith(
-      fetch(req)
-        .then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put('./index.html', copy)); return res; })
-        .catch(() => caches.match('./index.html').then((r) => r || caches.match('./')))
+    event.respondWith(
+      caches.match('./index.html').then((hit) => hit ||
+        fetchWithTimeout(req, NET_TIMEOUT_MS).catch(() => caches.match('./')))
     );
     return;
   }
 
-  // Everything else (icons, manifest): cache first.
-  e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+  // Static assets: cache first, then network (with timeout), saving what comes back.
+  event.respondWith(
+    caches.match(req, { ignoreSearch: true }).then((hit) => {
+      if (hit) return hit;
+      return fetchWithTimeout(req, NET_TIMEOUT_MS).then((res) => {
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put(req, copy));
+        }
+        return res;
+      });
+    })
+  );
 });
